@@ -1,6 +1,6 @@
 {
   "name": "@luckylillia-dev/plugin-release-notifier",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Monitor LuckyLillia Bot core releases and plugin market updates/new plugins, and notify configured groups with Markdown-rendered card images and links",
   "author": "LuckyLilliaDev",
   "license": "MIT",

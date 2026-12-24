@@ -1,6 +1,6 @@
 // React and the SDK are provided by the host's import map; no separate frontend build.
 import { createElement as h, useState } from 'react'
-import { SchemaForm, usePluginContext, usePluginStatus } from '@luckylillia-dev/plugin-sdk/webui'
+import { SchemaForm, TargetMultiInput, usePluginContext, usePluginStatus } from '@luckylillia-dev/plugin-sdk/webui'
 
 const TEST_ENDPOINT = '/api/release-notifier/test'
 
@@ -15,6 +15,19 @@ function inactiveReason(plugin) {
   if (plugin.state === 'pending') return '插件正在等待依赖服务（Puppeteer 渲染服务），请先启用依赖插件。'
   if (plugin.state === 'failed') return '插件启动失败，请在插件列表查看错误并重载。'
   return '插件尚未运行，请检查插件状态。'
+}
+
+function TargetPickerField({ value, onChange, disabled }) {
+  const ids = Array.isArray(value) ? value.filter(item => typeof item === 'string') : []
+  return h(TargetMultiInput, {
+    kind: 'guild',
+    value: ids,
+    onChange,
+    prefixPlatform: true,
+    disabled,
+    placeholder: '下拉选择群聊，或输入群号后回车添加',
+    ariaLabel: '推送目标群白名单',
+  })
 }
 
 function PushTester({ value }) {
@@ -71,7 +84,7 @@ function PushTester({ value }) {
             style: { flexShrink: 0, whiteSpace: 'nowrap' },
           }, sending ? '正在拉取并发送测试...' : '发送测试通知'),
           !hasTargets
-            ? h('span', { className: 'text-theme-muted', style: textStyle }, '请先在上方添加推送目标群号')
+            ? h('span', { className: 'text-theme-muted', style: textStyle }, '请先在上方选择或添加推送目标群')
             : !hasWatch
               ? h('span', { className: 'text-theme-muted', style: textStyle }, '请至少开启一项监控内容')
               : null,
@@ -94,5 +107,6 @@ function ReleaseNotifierEditor({ value, onChange, schema, errors = {} }) {
 }
 
 export default function apply(ctx) {
+  ctx.field('release-notifier-targets', TargetPickerField)
   ctx.config(ReleaseNotifierEditor)
 }

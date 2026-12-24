@@ -72,13 +72,20 @@ export function buildNotificationMessage(notification: ReleaseNotification, shot
   return h.text(formatFallbackText(notification))
 }
 
+function normalizePlatform(raw?: string): string | undefined {
+  if (!raw) return undefined
+  const lower = raw.trim().toLowerCase()
+  return lower === 'onebot' ? 'ntqq' : lower
+}
+
 function matchBots(ctx: Context, target: ParsedTarget): Bot[] {
   const all = [...ctx.bots]
   // Satori Universal.Status.ONLINE === 1
   const online = all.filter(bot => bot.status === 1)
   const candidates = online.length ? online : all
+  const wantedPlatform = normalizePlatform(target.platform)
   return candidates.filter(bot => {
-    if (target.platform && bot.platform !== target.platform) return false
+    if (wantedPlatform && normalizePlatform(bot.platform) !== wantedPlatform) return false
     if (target.selfId && bot.selfId !== target.selfId) return false
     return true
   })

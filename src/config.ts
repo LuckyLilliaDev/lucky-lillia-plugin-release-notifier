@@ -14,8 +14,9 @@ export interface Config {
 
 export const Config: Schema<Config> = Schema.object({
   targets: Schema.array(Schema.string())
+    .role('release-notifier-targets')
     .default([])
-    .description('推送目标群/频道白名单，支持纯群号（如 123456789）或 platform:channelId / platform:selfId:channelId'),
+    .description('推送目标群白名单，可从下拉列表选择群聊，或手动输入群号 / platform:channelId'),
   watchCore: Schema.boolean()
     .default(true)
     .description('监控 LLBot 新版本发布'),
