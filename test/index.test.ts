@@ -256,6 +256,15 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
     app.ctx.provide('puppeteer')
     app.ctx.set('puppeteer', { renderHtml } as never)
 
+    let testFetch: ((req: Request) => Promise<Response>) | undefined
+    app.ctx.provide('webuiServer')
+    app.ctx.set('webuiServer', {
+      route: (prefix: string, handler: { fetch: (req: Request) => Promise<Response> }) => {
+        if (prefix === '/api/release-notifier/test') testFetch = handler.fetch
+        return () => {}
+      },
+    } as never)
+
     const sentToGroup = () => bot.sent.filter(item => item.channelId === '10086')
 
     await app.ctx.plugin(ReleaseNotifier, {
@@ -375,6 +384,39 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
     const fallbackPreview = await bot.receive('/release-preview core', { userId: 'owner-1', channelId: 'private:owner-1' })
     expect(fallbackPreview.join('\n')).toContain('LLBot 本体已发布 v9.2.0')
     expect(fallbackPreview.join('\n')).toContain('插件更新时支持查看更新日志')
+
+    // 6. WebUI test button runs full fetch -> diff -> render -> send flow with mocked local version without mutating state
+    expect(testFetch).toBeTypeOf('function')
+    const testCoreRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'core', config: { targets: ['999888'] } }),
+    }))
+    const testCoreJson = await testCoreRes.json() as { success: boolean; data: { label: string; sent: number; renderedImage: boolean } }
+    expect(testCoreRes.status).toBe(200)
+    expect(testCoreJson.success).toBe(true)
+    expect(testCoreJson.data).toMatchObject({ label: 'LLBot v9.2.0', sent: 1, renderedImage: true })
+
+    const testPluginUpdateRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'plugin-update', config: { targets: ['999888'] } }),
+    }))
+    const testPluginUpdateJson = await testPluginUpdateRes.json() as { success: boolean; data: { sent: number } }
+    expect(testPluginUpdateRes.status).toBe(200)
+    expect(testPluginUpdateJson.data.sent).toBe(1)
+
+    const testPluginNewRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ kind: 'plugin-new', config: { targets: ['999888'] } }),
+    }))
+    expect(testPluginNewRes.status).toBe(200)
+    expect(bot.sent.filter(item => item.channelId === '999888')).toHaveLength(3)
+
+    // Real state remains untouched (no duplicate notifications on subsequent real check)
+    const afterTestCheck = await bot.receive('/release-check', { userId: 'owner-1', channelId: 'private:owner-1' })
+    expect(afterTestCheck.join('\n')).toContain('暂无新版本更新')
   })
 
   it('parses channel, platform:channel, and platform:selfId:channel targets', () => {
