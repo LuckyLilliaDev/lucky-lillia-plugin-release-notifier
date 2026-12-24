@@ -90,21 +90,26 @@ export async function broadcastNotification(
   notification: ReleaseNotification,
   shot: Shot | undefined,
   loggerName: string,
-): Promise<{ sent: number; failed: number }> {
+): Promise<{ sent: number; failed: number; errors: string[] }> {
   const logger = ctx.logger(loggerName)
   const message = buildNotificationMessage(notification, shot)
   let sent = 0
   let failed = 0
+  const errors: string[] = []
 
   for (const rawTarget of targets) {
     const target = parseTarget(rawTarget)
     if (!target) {
-      logger.warn('忽略无效推送目标配置：%s', rawTarget)
+      const msg = `无效推送目标配置：${rawTarget}`
+      logger.warn(msg)
+      errors.push(msg)
       continue
     }
     const bots = matchBots(ctx, target)
     if (!bots.length) {
-      logger.warn('目标 %s 没有可用的在线 Bot 实例', target.raw)
+      const msg = `目标 ${target.raw} 没有可用的在线 Bot 实例`
+      logger.warn(msg)
+      errors.push(msg)
       failed++
       continue
     }
@@ -114,16 +119,13 @@ export async function broadcastNotification(
         sent++
       } catch (error) {
         failed++
-        logger.warn(
-          '推送更新通知到 %s（%s）失败：%s',
-          target.channelId,
-          bot.sid,
-          error instanceof Error ? error.message : String(error),
-        )
+        const reason = error instanceof Error ? error.message : String(error)
+        errors.push(`${target.channelId}（${bot.sid}）：${reason}`)
+        logger.warn('推送更新通知到 %s（%s）失败：%s', target.channelId, bot.sid, reason)
       }
     }
   }
-  return { sent, failed }
+  return { sent, failed, errors }
 }
 
 export async function sendPreviewToSession(

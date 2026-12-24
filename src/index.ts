@@ -17,7 +17,7 @@ import {
 } from './diff.js'
 import { broadcastNotification, sendPreviewToSession } from './sender.js'
 import { fetchCoreReleases, fetchMarketSnapshot, type CoreRelease, type MarketSnapshot } from './sources.js'
-import { registerTestRoute, runMockedPushTest, type TestPushKind, type TestPushResult } from './testRoute.js'
+import { registerTestRoute, runMockedPushTest, type TestPushResult } from './testRoute.js'
 
 export { Config }
 export { buildCardHtml, renderNotificationCard } from './card.js'
@@ -49,7 +49,7 @@ export {
   type MarketPluginEntry,
   type MarketSnapshot,
 } from './sources.js'
-export { registerTestRoute, runMockedPushTest, type TestPushKind, type TestPushResult } from './testRoute.js'
+export { registerTestRoute, runMockedPushTest, type TestPushResult } from './testRoute.js'
 
 export const name = 'release-notifier'
 export const inject = ['bots', 'commands', 'std:http', 'std:timer', 'puppeteer']

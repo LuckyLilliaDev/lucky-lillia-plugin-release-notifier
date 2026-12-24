@@ -385,33 +385,21 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
     expect(fallbackPreview.join('\n')).toContain('LLBot 本体已发布 v9.2.0')
     expect(fallbackPreview.join('\n')).toContain('插件更新时支持查看更新日志')
 
-    // 6. WebUI test button runs full fetch -> diff -> render -> send flow with mocked local version without mutating state
+    // 6. WebUI test button runs full fetch -> diff -> render -> send flow based on enabled watch toggles
     expect(testFetch).toBeTypeOf('function')
-    const testCoreRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
+    const testRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'core', config: { targets: ['999888'] } }),
+      body: JSON.stringify({
+        config: { targets: ['999888'], watchCore: true, watchMarketUpdates: true, watchMarketNew: true },
+      }),
     }))
-    const testCoreJson = await testCoreRes.json() as { success: boolean; data: { label: string; sent: number; renderedImage: boolean } }
-    expect(testCoreRes.status).toBe(200)
-    expect(testCoreJson.success).toBe(true)
-    expect(testCoreJson.data).toMatchObject({ label: 'LLBot v9.2.0', sent: 1, renderedImage: true })
-
-    const testPluginUpdateRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'plugin-update', config: { targets: ['999888'] } }),
-    }))
-    const testPluginUpdateJson = await testPluginUpdateRes.json() as { success: boolean; data: { sent: number } }
-    expect(testPluginUpdateRes.status).toBe(200)
-    expect(testPluginUpdateJson.data.sent).toBe(1)
-
-    const testPluginNewRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ kind: 'plugin-new', config: { targets: ['999888'] } }),
-    }))
-    expect(testPluginNewRes.status).toBe(200)
+    const testJson = await testRes.json() as { success: boolean; data: { labels: string[]; sent: number; renderedImages: number } }
+    expect(testRes.status).toBe(200)
+    expect(testJson.success).toBe(true)
+    expect(testJson.data.sent).toBe(3)
+    expect(testJson.data.renderedImages).toBe(3)
+    expect(testJson.data.labels[0]).toBe('LLBot v9.2.0')
     expect(bot.sent.filter(item => item.channelId === '999888')).toHaveLength(3)
 
     // Real state remains untouched (no duplicate notifications on subsequent real check)

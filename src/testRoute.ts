@@ -5,22 +5,23 @@ import { diffCoreReleases, diffMarketSnapshot, type NotifierState, type ReleaseN
 import { broadcastNotification } from './sender.js'
 import { fetchCoreReleases, fetchMarketSnapshot, type MarketPluginEntry } from './sources.js'
 
-export type TestPushKind = 'core' | 'plugin-update' | 'plugin-new'
-
 export interface TestPushResult {
-  kind: TestPushKind
-  label: string
+  labels: string[]
   sent: number
   failed: number
-  renderedImage: boolean
+  renderedImages: number
+  errors: string[]
 }
 
-const VALID_KINDS = new Set<string>(['core', 'plugin-update', 'plugin-new'])
 const NO_STORE = { 'Cache-Control': 'no-store' }
 
-function pickSamplePlugin(plugins: Map<string, MarketPluginEntry>, preferMultiVersion: boolean): MarketPluginEntry | undefined {
-  const list = [...plugins.values()]
-  if (!list.length) return undefined
+function pickSamplePlugin(
+  plugins: Map<string, MarketPluginEntry>,
+  preferMultiVersion: boolean,
+  excludeName?: string,
+): MarketPluginEntry | undefined {
+  const list = [...plugins.values()].filter(item => item.name !== excludeName)
+  if (!list.length) return [...plugins.values()][0]
   if (preferMultiVersion) {
     const multi = list.find(item => item.changelogs.length >= 2 && item.icon)
       ?? list.find(item => item.changelogs.length >= 2)
@@ -46,6 +47,9 @@ function mergeConfigOverride(base: Config, raw: unknown): Config {
   return {
     ...base,
     targets,
+    watchCore: typeof override.watchCore === 'boolean' ? override.watchCore : base.watchCore,
+    watchMarketUpdates: typeof override.watchMarketUpdates === 'boolean' ? override.watchMarketUpdates : base.watchMarketUpdates,
+    watchMarketNew: typeof override.watchMarketNew === 'boolean' ? override.watchMarketNew : base.watchMarketNew,
     includePrerelease: typeof override.includePrerelease === 'boolean' ? override.includePrerelease : base.includePrerelease,
     cardWidth,
     maxHeight,
@@ -53,13 +57,12 @@ function mergeConfigOverride(base: Config, raw: unknown): Config {
 }
 
 /**
- * Runs the real fetch -> diff -> Puppeteer render -> group broadcast pipeline using a mocked local version
- * baseline, without reading or mutating the persisted `state.json`.
+ * Runs the real fetch -> diff -> Puppeteer render -> group broadcast pipeline for every enabled watch toggle
+ * using a mocked local version baseline, without reading or mutating `state.json`.
  */
 export async function runMockedPushTest(
   ctx: Context,
   config: Config,
-  kind: TestPushKind,
   loggerName: string,
   signal?: AbortSignal,
 ): Promise<TestPushResult> {
@@ -67,12 +70,15 @@ export async function runMockedPushTest(
   if (!targets.length) {
     throw new Error('请先在上方填写至少一个推送目标群号')
   }
+  if (!config.watchCore && !config.watchMarketUpdates && !config.watchMarketNew) {
+    throw new Error('请至少开启一项监控内容（本体发布、插件更新或新插件上架）')
+  }
 
-  let notification: ReleaseNotification | undefined
-  if (kind === 'core') {
+  const notifications: ReleaseNotification[] = []
+
+  if (config.watchCore) {
     const releases = await fetchCoreReleases(ctx, config, { signal })
     if (!releases?.length) throw new Error('未能获取到 LLBot 本体发布信息')
-    // Mock local version to the previous release (or 0.0.0) so the real diffCoreReleases detects the latest release.
     const mockedPrev = releases[1]?.version ?? '0.0.0'
     const mockedState: NotifierState = {
       coreInitialized: true,
@@ -80,68 +86,85 @@ export async function runMockedPushTest(
       marketInitialized: false,
       plugins: {},
     }
-    notification = diffCoreReleases(mockedState, releases).notification
-  } else {
+    const coreNotif = diffCoreReleases(mockedState, releases).notification
+    if (coreNotif) notifications.push(coreNotif)
+  }
+
+  if (config.watchMarketUpdates || config.watchMarketNew) {
     const snapshot = await fetchMarketSnapshot(ctx, { signal })
     if (!snapshot || !snapshot.plugins.size) throw new Error('未能获取到插件市场目录')
-    const sample = pickSamplePlugin(snapshot.plugins, kind === 'plugin-update')
-    if (!sample) throw new Error('插件市场目录为空，无法构造测试')
+
+    const updateSample = config.watchMarketUpdates ? pickSamplePlugin(snapshot.plugins, true) : undefined
+    const newSample = config.watchMarketNew ? pickSamplePlugin(snapshot.plugins, false, updateSample?.name) : undefined
 
     const mockedPlugins: Record<string, string> = {}
     for (const [pkgName, entry] of snapshot.plugins) {
-      if (pkgName === sample.name) {
-        if (kind === 'plugin-update') {
-          // Mock local version to an older changelog entry (or 0.0.0) so diffMarketSnapshot builds a real update card.
-          const older = sample.changelogs.find(cl => cl.version !== sample.version)?.version ?? '0.0.0'
-          mockedPlugins[pkgName] = older
-        }
-        // For `plugin-new`, omit `sample.name` from the mocked baseline so diffMarketSnapshot treats it as newly listed.
+      if (newSample && pkgName === newSample.name) {
+        // Omit from baseline so diffMarketSnapshot detects it as newly listed.
+        continue
+      }
+      if (updateSample && pkgName === updateSample.name) {
+        const older = updateSample.changelogs.find(cl => cl.version !== updateSample.version)?.version ?? '0.0.0'
+        mockedPlugins[pkgName] = older
         continue
       }
       mockedPlugins[pkgName] = entry.version
     }
+
     const mockedState: NotifierState = {
       coreInitialized: false,
       marketInitialized: true,
       marketCatalogVersion: '0.0.0-test',
       plugins: mockedPlugins,
     }
-    const diff = diffMarketSnapshot(mockedState, snapshot, {
-      watchMarketUpdates: kind === 'plugin-update',
-      watchMarketNew: kind === 'plugin-new',
-    })
-    notification = diff.notifications[0]
+    const diff = diffMarketSnapshot(mockedState, snapshot, config)
+    notifications.push(...diff.notifications)
   }
 
-  if (!notification) {
+  if (!notifications.length) {
     throw new Error('未能通过当前数据生成测试通知')
   }
 
-  let shot
-  try {
-    shot = await renderNotificationCard(ctx, notification, config, signal)
-  } catch (error) {
-    if (signal?.aborted) throw error
-    ctx.logger(loggerName).warn(
-      '测试通知渲染卡片失败，降级为纯文本推送：%s',
-      error instanceof Error ? error.message : String(error),
-    )
+  let totalSent = 0
+  let totalFailed = 0
+  let renderedImages = 0
+  const labels: string[] = []
+  const errors: string[] = []
+
+  for (const notification of notifications) {
+    if (signal?.aborted) break
+    let shot
+    try {
+      shot = await renderNotificationCard(ctx, notification, config, signal)
+      if (shot) renderedImages++
+    } catch (error) {
+      if (signal?.aborted) throw error
+      ctx.logger(loggerName).warn(
+        '测试通知渲染卡片失败，降级为纯文本推送：%s',
+        error instanceof Error ? error.message : String(error),
+      )
+    }
+
+    const outcome = await broadcastNotification(ctx, targets, notification, shot, loggerName)
+    totalSent += outcome.sent
+    totalFailed += outcome.failed
+    errors.push(...outcome.errors)
+    labels.push(notification.kind === 'core-update'
+      ? `LLBot v${notification.version}`
+      : `${notification.title} v${notification.version}`)
   }
 
-  const { sent, failed } = await broadcastNotification(ctx, targets, notification, shot, loggerName)
-  if (sent === 0) {
-    throw new Error('发送失败，请检查目标群号是否正确以及对应 Bot 是否在线')
+  if (totalSent === 0) {
+    const detail = errors.length ? errors[0] : '没有可用的在线 Bot 或目标群无发送权限'
+    throw new Error(`发送失败：${detail}`)
   }
 
-  const label = notification.kind === 'core-update'
-    ? `LLBot v${notification.version}`
-    : `${notification.title} v${notification.version}`
   return {
-    kind,
-    label,
-    sent,
-    failed,
-    renderedImage: Boolean(shot),
+    labels,
+    sent: totalSent,
+    failed: totalFailed,
+    renderedImages,
+    errors,
   }
 }
 
@@ -160,21 +183,17 @@ export function registerTestRoute(
         if (signal.aborted) {
           return Response.json({ success: false, message: '插件正在停止，请稍后再试' }, { status: 503, headers: NO_STORE })
         }
-        let body: { kind?: unknown; config?: unknown } = {}
+        let body: { config?: unknown } = {}
         try {
           const text = await request.text()
-          if (text.trim()) body = JSON.parse(text) as { kind?: unknown; config?: unknown }
+          if (text.trim()) body = JSON.parse(text) as { config?: unknown }
         } catch {
           return Response.json({ success: false, message: '请求体 JSON 格式无效' }, { status: 400, headers: NO_STORE })
         }
 
-        const kind: TestPushKind = typeof body.kind === 'string' && VALID_KINDS.has(body.kind)
-          ? body.kind as TestPushKind
-          : 'core'
         const effectiveConfig = mergeConfigOverride(getConfig(), body.config)
-
         try {
-          const result = await runMockedPushTest(ctx, effectiveConfig, kind, loggerName, signal)
+          const result = await runMockedPushTest(ctx, effectiveConfig, loggerName, signal)
           return Response.json({ success: true, data: result }, { status: 200, headers: NO_STORE })
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)

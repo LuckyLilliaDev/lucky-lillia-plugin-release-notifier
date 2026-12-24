@@ -4,14 +4,8 @@ import { SchemaForm, usePluginContext, usePluginStatus } from '@luckylillia-dev/
 
 const TEST_ENDPOINT = '/api/release-notifier/test'
 
-const TEST_OPTIONS = [
-  { id: 'core', label: '本体更新' },
-  { id: 'plugin-update', label: '插件更新' },
-  { id: 'plugin-new', label: '新插件上架' },
-]
-
 const gridCol = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', minWidth: 0 }
-const row = { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }
+const row = { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }
 const textStyle = { fontSize: 13, lineHeight: 1.6, margin: 0, overflowWrap: 'anywhere', minWidth: 0 }
 
 function inactiveReason(plugin) {
@@ -27,11 +21,11 @@ function PushTester({ value }) {
   const ctx = usePluginContext()
   const plugin = usePluginStatus()
   const active = !!plugin && !plugin.disabled && plugin.state === 'active'
-  const [kind, setKind] = useState('core')
   const [sending, setSending] = useState(false)
   const [feedback, setFeedback] = useState(null)
 
   const hasTargets = Array.isArray(value?.targets) && value.targets.some(item => String(item ?? '').trim().length > 0)
+  const hasWatch = Boolean(value?.watchCore || value?.watchMarketUpdates || value?.watchMarketNew)
 
   const sendTest = async () => {
     setSending(true)
@@ -39,10 +33,11 @@ function PushTester({ value }) {
     try {
       const result = await ctx.api(TEST_ENDPOINT, {
         method: 'POST',
-        body: { kind, config: value },
+        body: { config: value },
       })
-      const mode = result.renderedImage ? '卡片图片' : '纯文本（渲染降级）'
-      const msg = `已向 ${result.sent} 个目标发送测试${mode}：${result.label}${result.failed > 0 ? `（另有 ${result.failed} 个失败）` : ''}`
+      const items = Array.isArray(result.labels) && result.labels.length ? `（${result.labels.join('、')}）` : ''
+      const suffix = result.failed > 0 ? `，另有 ${result.failed} 次发送失败` : ''
+      const msg = `测试发送完成：共发出 ${result.sent} 条${items}${suffix}`
       setFeedback({ ok: true, text: msg })
       ctx.toast(msg, 'success')
     } catch (error) {
@@ -57,35 +52,29 @@ function PushTester({ value }) {
   return h('section', {
     'aria-label': '推送测试',
     className: 'rounded-xl border border-theme-divider',
-    style: { ...gridCol, padding: 'clamp(12px, 3.5vw, 16px)', gap: 12 },
+    style: { ...gridCol, padding: 'clamp(12px, 3.5vw, 16px)', gap: 10 },
   },
     h('div', { style: { ...gridCol, gap: 4 } },
       h('h4', { className: 'text-sm font-semibold text-theme', style: { margin: 0 } }, '推送测试'),
       h('p', { className: 'text-theme-muted', style: textStyle },
-        '使用上方当前填写的目标群和卡片配置，以模拟旧版本号的方式走完整拉取、渲染和推送流程，不会修改已记录的真实版本基线。'),
+        '按上方当前勾选的监控项和目标群，模拟本地旧版本号走完整拉取、渲染和推送流程，不会修改真实版本基线。'),
     ),
     !active
       ? h('p', { className: 'text-theme-muted', style: textStyle }, inactiveReason(plugin))
-      : h('div', { style: { ...gridCol, gap: 10 } },
-        h('div', { style: row },
-          ...TEST_OPTIONS.map(opt => h('button', {
-            key: opt.id,
-            type: 'button',
-            disabled: sending,
-            onClick: () => setKind(opt.id),
-            className: kind === opt.id ? 'btn-primary text-xs' : 'btn-glass text-xs',
-            style: { flexShrink: 0, whiteSpace: 'nowrap', padding: '6px 12px' },
-          }, opt.label)),
-        ),
+      : h('div', { style: { ...gridCol, gap: 8 } },
         h('div', { style: row },
           h('button', {
             type: 'button',
             className: 'btn-glass text-sm',
-            disabled: sending || !hasTargets,
+            disabled: sending || !hasTargets || !hasWatch,
             onClick: sendTest,
             style: { flexShrink: 0, whiteSpace: 'nowrap' },
           }, sending ? '正在拉取并发送测试...' : '发送测试通知'),
-          !hasTargets && h('span', { className: 'text-theme-muted', style: textStyle }, '请先在上方添加至少一个推送目标群号'),
+          !hasTargets
+            ? h('span', { className: 'text-theme-muted', style: textStyle }, '请先在上方添加推送目标群号')
+            : !hasWatch
+              ? h('span', { className: 'text-theme-muted', style: textStyle }, '请至少开启一项监控内容')
+              : null,
         ),
         feedback && h('p', {
           role: feedback.ok ? 'status' : 'alert',
