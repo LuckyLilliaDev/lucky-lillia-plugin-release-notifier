@@ -1,4 +1,4 @@
-import { h, type Bot, type Context, type Session } from '@luckylillia-dev/plugin-sdk'
+import { h, type Bot, type Context } from '@luckylillia-dev/plugin-sdk'
 import type { Shot } from '@luckylillia-dev/plugin-puppeteer'
 import type { ReleaseNotification } from './diff.js'
 
@@ -126,12 +126,4 @@ export async function broadcastNotification(
     }
   }
   return { sent, failed, errors }
-}
-
-export async function sendPreviewToSession(
-  session: Session,
-  notification: ReleaseNotification,
-  shot?: Shot,
-): Promise<void> {
-  await session.send(buildNotificationMessage(notification, shot))
 }

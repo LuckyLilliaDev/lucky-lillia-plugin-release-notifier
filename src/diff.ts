@@ -80,39 +80,6 @@ export function normalizeState(raw: unknown): NotifierState {
   }
 }
 
-export function buildCorePreview(releases: CoreRelease[]): CoreUpdateNotification | undefined {
-  const latest = releases[0]
-  if (!latest) return undefined
-  return {
-    kind: 'core-update',
-    previousVersion: releases[1]?.version,
-    version: latest.version,
-    date: latest.date,
-    url: latest.url,
-    prerelease: latest.prerelease,
-    entries: latest.body ? [{ version: latest.version, ...(latest.date ? { date: latest.date } : {}), body: latest.body }] : [],
-  }
-}
-
-export function buildPluginPreview(entry: MarketPluginEntry): PluginUpdateNotification {
-  const { iconUrl, fallbackIconUrl } = resolvePluginIconUrls(entry)
-  const latestEntries = entry.changelogs.slice(0, 3)
-  return {
-    kind: 'plugin-update',
-    name: entry.name,
-    title: entry.title,
-    description: entry.description,
-    category: entry.category,
-    author: entry.author,
-    repository: entry.repository,
-    iconUrl,
-    fallbackIconUrl,
-    previousVersion: entry.changelogs[1]?.version ?? entry.version,
-    version: entry.version,
-    entries: latestEntries,
-  }
-}
-
 export function diffCoreReleases(
   state: NotifierState,
   releases: CoreRelease[],

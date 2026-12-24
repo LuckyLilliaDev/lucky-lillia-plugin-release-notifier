@@ -266,22 +266,25 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
     } as never)
 
     const sentToGroup = () => bot.sent.filter(item => item.channelId === '10086')
-
-    await app.ctx.plugin(ReleaseNotifier, {
+    const config: ReleaseNotifier.Config = {
+      targets: ['10086'],
       watchCore: true,
       watchMarketUpdates: true,
       watchMarketNew: true,
       includePrerelease: false,
       intervalMinutes: 60,
-      targets: ['10086'],
       cardWidth: 760,
       maxHeight: 3200,
       sendDelayMs: 0,
-    })
+    }
 
-    // 1. First manual check initializes baseline silently without broadcasting
-    const initReplies = await bot.receive('/release-check', { userId: 'owner-1', channelId: 'private:owner-1' })
-    expect(initReplies.join('\n')).toContain('已完成首次基线初始化')
+    await app.ctx.plugin(ReleaseNotifier, config)
+    const runCheck = ReleaseNotifier.createCheckRunner(app.ctx, config, new AbortController().signal)
+
+    // 1. First check initializes baseline silently without broadcasting
+    const initSummary = await runCheck()
+    expect(initSummary.initialized).toBe(true)
+    expect(initSummary.detected).toBe(0)
     expect(sentToGroup()).toHaveLength(0)
 
     // 2. Simulate official npmjs outage (forces mirror fallback) + core release + plugin update + brand new plugin
@@ -322,10 +325,10 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
           },
           {
             name: '@luckylillia-dev/plugin-release-notifier',
-            version: '1.0.0',
+            version: '1.0.1',
             category: 'tool',
             title: '更新播报',
-            description: '监控本体与插件市场更新',
+            description: '监控 LLBot 与插件市场更新',
             author: { name: 'LuckyLilliaDev' },
             repository: 'https://github.com/LuckyLilliaDev/lucky-lillia-plugin-release-notifier',
             icon: 'assets/icon.svg',
@@ -341,14 +344,14 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
             { version: '1.3.0', date: '2026-12-18', body: '- 旧版本不应出现在本次播报' },
           ],
           '@luckylillia-dev/plugin-release-notifier': [
-            { version: '1.0.0', date: '2026-12-24', body: '- 首次发布' },
+            { version: '1.0.1', date: '2026-12-24', body: '- 移除聊天指令' },
           ],
         }),
       },
     ])
 
-    const checkReplies = await bot.receive('/release-check', { userId: 'owner-1', channelId: 'private:owner-1' })
-    expect(checkReplies.join('\n')).toContain('检测到 3 条更新，已推送 3 张卡片')
+    const checkSummary = await runCheck()
+    expect(checkSummary).toMatchObject({ detected: 3, sentCards: 3, failedCards: 0, errors: [] })
 
     expect(renderHtml).toHaveBeenCalledTimes(3)
     const groupMsgs = sentToGroup()
@@ -373,23 +376,11 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
 
     // 3. Re-running check with unchanged versions skips tarball downloads completely
     const downloadsBeforeRepeat = tarballDownloads
-    const repeatReplies = await bot.receive('/release-check', { userId: 'owner-1', channelId: 'private:owner-1' })
-    expect(repeatReplies.join('\n')).toContain('暂无新版本更新')
+    const repeatSummary = await runCheck()
+    expect(repeatSummary.detected).toBe(0)
     expect(tarballDownloads).toBe(downloadsBeforeRepeat)
 
-    // 4. Non-owner cannot trigger manual check
-    const denied = await bot.receive('/release-check', { userId: 'guest-1', channelId: 'private:guest-1' })
-    expect(denied.join('\n')).toContain('只有机器人主人')
-
-    // 5. Preview works for core and plugins, and falls back to text when Puppeteer fails
-    const previewCore = await bot.receive('/release-preview core', { userId: 'owner-1', channelId: 'private:owner-1' })
-    expect(previewCore.join('\n')).toContain('https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.2.0')
-    renderHtml.mockRejectedValueOnce(new Error('chromium crashed'))
-    const fallbackPreview = await bot.receive('/release-preview core', { userId: 'owner-1', channelId: 'private:owner-1' })
-    expect(fallbackPreview.join('\n')).toContain('LLBot 已发布 v9.2.0')
-    expect(fallbackPreview.join('\n')).toContain('插件更新时支持查看更新日志')
-
-    // 6. WebUI test button runs full fetch -> diff -> render -> send flow based on enabled watch toggles
+    // 4. WebUI test button runs full fetch -> diff -> render -> send flow based on enabled watch toggles
     expect(testFetch).toBeTypeOf('function')
     const testRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
       method: 'POST',
@@ -406,9 +397,23 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
     expect(testJson.data.labels[0]).toBe('LLBot v9.2.0')
     expect(bot.sent.filter(item => item.channelId === '999888')).toHaveLength(3)
 
+    // 5. Falls back to plain text + link when Puppeteer fails during test push
+    renderHtml.mockRejectedValueOnce(new Error('chromium crashed'))
+    const fallbackRes = await testFetch!(new Request('http://localhost/api/release-notifier/test', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        config: { targets: ['999777'], watchCore: true, watchMarketUpdates: false, watchMarketNew: false },
+      }),
+    }))
+    expect(fallbackRes.status).toBe(200)
+    const fallbackMsg = bot.sent.find(item => item.channelId === '999777')
+    expect(fallbackMsg?.content).toContain('LLBot 已发布 v9.2.0')
+    expect(fallbackMsg?.content).toContain('插件更新时支持查看更新日志')
+
     // Real state remains untouched (no duplicate notifications on subsequent real check)
-    const afterTestCheck = await bot.receive('/release-check', { userId: 'owner-1', channelId: 'private:owner-1' })
-    expect(afterTestCheck.join('\n')).toContain('暂无新版本更新')
+    const afterTestSummary = await runCheck()
+    expect(afterTestSummary.detected).toBe(0)
   })
 
   it('parses channel, platform:channel, and platform:selfId:channel targets', () => {

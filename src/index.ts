@@ -1,13 +1,11 @@
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import path from 'node:path'
-import type { Context, Session } from '@luckylillia-dev/plugin-sdk'
+import type { Context } from '@luckylillia-dev/plugin-sdk'
 import type {} from '@luckylillia-dev/plugin-puppeteer'
 import { Config } from './config.js'
 import { renderNotificationCard } from './card.js'
 import {
   applyNotificationToState,
-  buildCorePreview,
-  buildPluginPreview,
   diffCoreReleases,
   diffMarketSnapshot,
   EMPTY_STATE,
@@ -15,16 +13,14 @@ import {
   type NotifierState,
   type ReleaseNotification,
 } from './diff.js'
-import { broadcastNotification, sendPreviewToSession } from './sender.js'
-import { fetchCoreReleases, fetchMarketSnapshot, type CoreRelease, type MarketSnapshot } from './sources.js'
+import { broadcastNotification } from './sender.js'
+import { fetchCoreReleases, fetchMarketSnapshot, type MarketSnapshot } from './sources.js'
 import { registerTestRoute, runMockedPushTest, type TestPushResult } from './testRoute.js'
 
 export { Config }
 export { buildCardHtml, renderNotificationCard } from './card.js'
 export {
   applyNotificationToState,
-  buildCorePreview,
-  buildPluginPreview,
   diffCoreReleases,
   diffMarketSnapshot,
   normalizeState,
@@ -52,7 +48,7 @@ export {
 export { registerTestRoute, runMockedPushTest, type TestPushResult } from './testRoute.js'
 
 export const name = 'release-notifier'
-export const inject = ['bots', 'commands', 'std:http', 'std:timer', 'puppeteer']
+export const inject = ['bots', 'std:http', 'std:timer', 'puppeteer']
 
 const STATE_FILE = 'state.json'
 const INITIAL_DELAY_MS = 15_000
@@ -80,13 +76,9 @@ function waitMs(ctx: Context, ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-export function apply(ctx: Context, config: Config): void {
+export function createCheckRunner(ctx: Context, config: Config, signal: AbortSignal): () => Promise<CheckSummary> {
   const logger = ctx.logger(name)
-  const controller = new AbortController()
-  const { signal } = controller
   let runningCheck: Promise<CheckSummary> | null = null
-
-  registerTestRoute(ctx, () => config, name, signal)
 
   async function statePath(): Promise<string> {
     return path.join(await ctx.storage.dir('global'), STATE_FILE)
@@ -128,7 +120,7 @@ export function apply(ctx: Context, config: Config): void {
     return sent > 0
   }
 
-  async function runCheck(): Promise<CheckSummary> {
+  return async function runCheck(): Promise<CheckSummary> {
     if (runningCheck) return runningCheck
     const task = (async (): Promise<CheckSummary> => {
       const summary: CheckSummary = {
@@ -251,14 +243,23 @@ export function apply(ctx: Context, config: Config): void {
       if (runningCheck === task) runningCheck = null
     }
   }
+}
+
+export function apply(ctx: Context, config: Config): void {
+  const controller = new AbortController()
+  const { signal } = controller
+  const runCheck = createCheckRunner(ctx, config, signal)
+
+  registerTestRoute(ctx, () => config, name, signal)
 
   // Schedule periodic checks after a short startup grace period so bots finish connecting.
   let intervalCancel: (() => void) | undefined
+  let activeRun: Promise<CheckSummary> | undefined
   const startupCancel = ctx.std.timer.setTimeout(() => {
-    void runCheck()
+    activeRun = runCheck()
     const intervalMs = Math.max(1, config.intervalMinutes) * 60_000
     intervalCancel = ctx.std.timer.setInterval(() => {
-      void runCheck()
+      activeRun = runCheck()
     }, intervalMs)
   }, INITIAL_DELAY_MS)
 
@@ -266,74 +267,6 @@ export function apply(ctx: Context, config: Config): void {
     controller.abort()
     startupCancel()
     intervalCancel?.()
-    if (runningCheck) await runningCheck.catch(() => {})
+    if (activeRun) await activeRun.catch(() => {})
   })
-
-  async function ensureOwner(session: Session): Promise<boolean> {
-    if (await ctx.commands.isOwner(session)) return true
-    await session.send('只有机器人主人可以使用更新播报管理指令。')
-    return false
-  }
-
-  ctx.command('release-check', '立即检查 LLBot 与插件市场更新')
-    .alias('检查更新播报')
-    .action(async ({ session }) => {
-      if (!session || !(await ensureOwner(session))) return
-      const summary = await runCheck()
-      const parts: string[] = []
-      if (summary.initialized) parts.push('已完成首次基线初始化')
-      if (summary.detected === 0) {
-        parts.push('暂无新版本更新')
-      } else {
-        parts.push(`检测到 ${summary.detected} 条更新，已推送 ${summary.sentCards} 张卡片`)
-        if (summary.failedCards > 0) parts.push(`${summary.failedCards} 条推送失败`)
-      }
-      if (summary.errors.length) parts.push(`错误：${summary.errors.join('；')}`)
-      await session.send(parts.join('，'))
-    })
-
-  ctx.command('release-preview [target:text]', '预览 LLBot 或指定市场插件的更新通知卡片')
-    .alias('预览更新卡片')
-    .action(async ({ session }, rawTarget) => {
-      if (!session || !(await ensureOwner(session))) return
-      const query = (rawTarget ?? '').trim()
-      try {
-        let notification: ReleaseNotification | undefined
-        if (!query || /^(?:core|bot|llbot)$/i.test(query)) {
-          const releases: CoreRelease[] = (await fetchCoreReleases(ctx, config, { signal })) ?? []
-          notification = buildCorePreview(releases)
-          if (!notification) {
-            await session.send('未找到可用的 LLBot 发布记录。')
-            return
-          }
-        } else {
-          const snapshot = await fetchMarketSnapshot(ctx, { signal })
-          if (!snapshot) {
-            await session.send('未能读取插件市场目录。')
-            return
-          }
-          const lower = query.toLowerCase()
-          const matched = snapshot.plugins.get(query)
-            ?? [...snapshot.plugins.values()].find(item =>
-              item.name.toLowerCase() === lower
-              || item.name.toLowerCase().includes(lower)
-              || item.title.toLowerCase().includes(lower))
-          if (!matched) {
-            await session.send(`未在插件市场找到匹配「${query}」的插件。`)
-            return
-          }
-          notification = buildPluginPreview(matched)
-        }
-
-        let shot
-        try {
-          shot = await renderNotificationCard(ctx, notification, config, signal)
-        } catch (error) {
-          logger.warn('预览卡片渲染失败，降级为纯文本：%s', error instanceof Error ? error.message : String(error))
-        }
-        await sendPreviewToSession(session, notification, shot)
-      } catch (error) {
-        await session.send(`生成更新预览失败：${error instanceof Error ? error.message : String(error)}`)
-      }
-    })
 }
