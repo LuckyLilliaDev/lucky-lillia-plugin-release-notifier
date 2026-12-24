@@ -47,9 +47,9 @@ body {
   height: 6px;
   width: 100%;
 }
-.banner.core { background: linear-gradient(90deg, #ec4899, #f472b6, #fb7185); }
-.banner.update { background: linear-gradient(90deg, #ec4899, #8b5cf6, #3b82f6); }
-.banner.new { background: linear-gradient(90deg, #10b981, #14b8a6, #06b6d4); }
+.banner.core { background: #f472b6; }
+.banner.update { background: #f472b6; }
+.banner.new { background: #10b981; }
 
 .head {
   padding: 22px 26px 18px;
@@ -71,23 +71,27 @@ body {
   border: 1px solid #e5e7eb;
 }
 .icon-box.core {
-  background: linear-gradient(135deg, #f472b6, #db2777);
+  background: #f472b6;
   border: none;
   color: #ffffff;
   font-size: 24px;
   font-weight: 800;
 }
 .icon-box.fallback {
-  background: linear-gradient(135deg, #6366f1, #ec4899);
+  background: #f472b6;
   border: none;
   color: #ffffff;
-  font-size: 22px;
-  font-weight: 700;
 }
 .icon-box img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  display: block;
+}
+.icon-box .fallback-svg {
+  display: none;
+}
+.icon-box.fallback .fallback-svg {
   display: block;
 }
 .head-main {
@@ -111,7 +115,7 @@ body {
   line-height: 1.4;
 }
 .badge.core { background: #fce7f3; color: #be185d; }
-.badge.update { background: #ede9fe; color: #6d28d9; }
+.badge.update { background: #fce7f3; color: #be185d; }
 .badge.new { background: #d1fae5; color: #047857; }
 .badge.pre { background: #fef3c7; color: #b45309; }
 .badge.cat { background: #f3f4f6; color: #4b5563; }
@@ -330,22 +334,24 @@ body {
 }
 `
 
+// Lucide Puzzle icon matching LLBot WebUI's default plugin tile icon.
+const DEFAULT_PLUGIN_ICON_SVG = '<svg class="fallback-svg" xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/></svg>'
+
 function renderIconBox(notification: ReleaseNotification): string {
   if (notification.kind === 'core-update') {
     const logo = coreLogoDataUri()
     if (logo) return `<div class="icon-box"><img src="${logo}" alt="LLBot"/></div>`
-    return `<div class="icon-box core">LL</div>`
+    return `<div class="icon-box fallback">${DEFAULT_PLUGIN_ICON_SVG}</div>`
   }
-  const initial = escapeHtml((notification.title || notification.name).slice(0, 1).toUpperCase())
   if (!notification.iconUrl) {
-    return `<div class="icon-box fallback">${initial}</div>`
+    return `<div class="icon-box fallback">${DEFAULT_PLUGIN_ICON_SVG}</div>`
   }
   const primary = escapeHtml(notification.iconUrl)
   const fallback = notification.fallbackIconUrl ? escapeHtml(notification.fallbackIconUrl) : ''
   const onError = fallback
-    ? `if(!this.dataset.fb){this.dataset.fb='1';this.src='${fallback}';}else{this.parentNode.classList.add('fallback');this.parentNode.textContent='${initial}';}`
-    : `this.parentNode.classList.add('fallback');this.parentNode.textContent='${initial}';`
-  return `<div class="icon-box"><img src="${primary}" alt="" referrerpolicy="no-referrer" onerror="${onError}"/></div>`
+    ? `if(!this.dataset.fb){this.dataset.fb='1';this.src='${fallback}';}else{this.parentNode.classList.add('fallback');this.remove();}`
+    : `this.parentNode.classList.add('fallback');this.remove();`
+  return `<div class="icon-box"><img src="${primary}" alt="" referrerpolicy="no-referrer" onerror="${onError}"/>${DEFAULT_PLUGIN_ICON_SVG}</div>`
 }
 
 function renderChangelogBlocks(entries: ChangelogEntry[], targetVersion: string): string {
