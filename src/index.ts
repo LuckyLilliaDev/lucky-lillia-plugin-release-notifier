@@ -34,10 +34,14 @@ export { escapeHtml, renderMarkdown } from './markdown.js'
 export { compareSemver, filterNewerChangelogs, normalizeSemver, type ChangelogEntry } from './semver.js'
 export { buildNotificationMessage, formatFallbackText, formatLinkCaption, parseTarget } from './sender.js'
 export {
+  CORE_PACKAGE,
   CORE_REPO,
+  DEFAULT_REGISTRIES,
   fetchCoreReleases,
   fetchMarketSnapshot,
   MARKET_PACKAGE,
+  parseCoreChangelogText,
+  parseCoreTarball,
   parseMarketTarball,
   resolvePluginIconUrls,
   type CoreRelease,
@@ -138,14 +142,19 @@ export function apply(ctx: Context, config: Config): void {
 
       if (config.watchCore) {
         try {
-          const releases = await fetchCoreReleases(ctx, config, signal)
-          const diff = diffCoreReleases(state, releases)
-          if (diff.baselineState) {
-            state = { ...state, ...diff.baselineState }
-            stateChanged = true
-            summary.initialized = true
-          } else if (diff.notification) {
-            pending.push(diff.notification)
+          const releases = await fetchCoreReleases(ctx, config, {
+            signal,
+            knownVersion: state.coreInitialized ? state.coreVersion : undefined,
+          })
+          if (releases) {
+            const diff = diffCoreReleases(state, releases)
+            if (diff.baselineState) {
+              state = { ...state, ...diff.baselineState }
+              stateChanged = true
+              summary.initialized = true
+            } else if (diff.notification) {
+              pending.push(diff.notification)
+            }
           }
         } catch (error) {
           if (!signal.aborted) {
@@ -159,22 +168,27 @@ export function apply(ctx: Context, config: Config): void {
       let marketSnapshot: MarketSnapshot | undefined
       if (config.watchMarketUpdates || config.watchMarketNew) {
         try {
-          marketSnapshot = await fetchMarketSnapshot(ctx, config, signal)
-          const diff = diffMarketSnapshot(state, marketSnapshot, config)
-          if (diff.baselineState) {
-            state = { ...state, ...diff.baselineState }
-            stateChanged = true
-            summary.initialized = true
-          } else {
-            if (diff.prunedPlugins) {
-              state = { ...state, plugins: diff.prunedPlugins }
+          marketSnapshot = await fetchMarketSnapshot(ctx, {
+            signal,
+            knownCatalogVersion: state.marketInitialized ? state.marketCatalogVersion : undefined,
+          })
+          if (marketSnapshot) {
+            const diff = diffMarketSnapshot(state, marketSnapshot, config)
+            if (diff.baselineState) {
+              state = { ...state, ...diff.baselineState }
               stateChanged = true
+              summary.initialized = true
+            } else {
+              if (diff.prunedPlugins) {
+                state = { ...state, plugins: diff.prunedPlugins }
+                stateChanged = true
+              }
+              if (!diff.notifications.length && state.marketCatalogVersion !== marketSnapshot.catalogVersion) {
+                state = { ...state, marketCatalogVersion: marketSnapshot.catalogVersion }
+                stateChanged = true
+              }
+              pending.push(...diff.notifications)
             }
-            if (state.marketCatalogVersion !== marketSnapshot.catalogVersion) {
-              state = { ...state, marketCatalogVersion: marketSnapshot.catalogVersion }
-              stateChanged = true
-            }
-            pending.push(...diff.notifications)
           }
         } catch (error) {
           if (!signal.aborted) {
@@ -216,6 +230,11 @@ export function apply(ctx: Context, config: Config): void {
         if (i + 1 < pending.length && config.sendDelayMs > 0) {
           await waitMs(ctx, config.sendDelayMs, signal)
         }
+      }
+
+      if (marketSnapshot && summary.failedCards === 0 && state.marketCatalogVersion !== marketSnapshot.catalogVersion) {
+        state = { ...state, marketCatalogVersion: marketSnapshot.catalogVersion }
+        await saveState(state)
       }
 
       return summary
@@ -277,14 +296,18 @@ export function apply(ctx: Context, config: Config): void {
       try {
         let notification: ReleaseNotification | undefined
         if (!query || /^(?:core|bot|llbot|本体)$/i.test(query)) {
-          const releases: CoreRelease[] = await fetchCoreReleases(ctx, config, signal)
+          const releases: CoreRelease[] = (await fetchCoreReleases(ctx, config, { signal })) ?? []
           notification = buildCorePreview(releases)
           if (!notification) {
             await session.send('未找到可用的 LLBot 本体发布记录。')
             return
           }
         } else {
-          const snapshot = await fetchMarketSnapshot(ctx, config, signal)
+          const snapshot = await fetchMarketSnapshot(ctx, { signal })
+          if (!snapshot) {
+            await session.send('未能读取插件市场目录。')
+            return
+          }
           const lower = query.toLowerCase()
           const matched = snapshot.plugins.get(query)
             ?? [...snapshot.plugins.values()].find(item =>

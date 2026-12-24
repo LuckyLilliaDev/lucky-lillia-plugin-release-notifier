@@ -7,8 +7,6 @@ export interface Config {
   includePrerelease: boolean
   intervalMinutes: number
   targets: string[]
-  githubToken: string
-  marketRegistry: string
   cardWidth: number
   maxHeight: number
   sendDelayMs: number
@@ -26,7 +24,7 @@ export const Config: Schema<Config> = Schema.object({
     .description('监控插件市场新上架的插件'),
   includePrerelease: Schema.boolean()
     .default(false)
-    .description('监控 LLBot 本体时是否包含预发布（Pre-release）版本'),
+    .description('监控 LLBot 本体时是否包含预发布（next）版本'),
   intervalMinutes: Schema.number()
     .min(1)
     .max(1440)
@@ -35,14 +33,7 @@ export const Config: Schema<Config> = Schema.object({
     .description('定时检查间隔（分钟）'),
   targets: Schema.array(Schema.string())
     .default([])
-    .description('推送目标群/频道列表，支持纯群号（如 123456789）或 platform:channelId / platform:selfId:channelId'),
-  githubToken: Schema.string()
-    .role('secret')
-    .default('')
-    .description('可选 GitHub Token，用于提高 GitHub Releases API 速率上限'),
-  marketRegistry: Schema.string()
-    .default('https://registry.npmjs.org')
-    .description('拉取插件市场目录包 @luckylillia-dev/market 的 npm 源地址'),
+    .description('推送目标群/频道白名单，支持纯群号（如 123456789）或 platform:channelId / platform:selfId:channelId'),
   cardWidth: Schema.number()
     .min(480)
     .max(1200)

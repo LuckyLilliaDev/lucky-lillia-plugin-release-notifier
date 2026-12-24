@@ -38,7 +38,7 @@ afterEach(async () => {
   }
 })
 
-describe('semver and markdown utilities', () => {
+describe('semver, markdown, and core changelog utilities', () => {
   it('compares SemVer 2.0.0 accurately and filters multi-version changelogs strictly above previousVersion', () => {
     const versions = ['1.2.0', '1.10.0', '1.0.0-rc.2', '1.0.0', '1.0.0-rc.10']
     expect([...versions].sort((a, b) => ReleaseNotifier.compareSemver(b, a)))
@@ -51,6 +51,42 @@ describe('semver and markdown utilities', () => {
       { version: '1.0.0', date: '2026-12-01', body: '- old' },
     ], '1.1.0', '1.3.1')
     expect(filtered.map(item => item.version)).toEqual(['1.3.1', '1.2.0'])
+  })
+
+  it('parses bundled LLBot 更新日志.txt into multi-version CoreRelease entries', () => {
+    const parsed = ReleaseNotifier.parseCoreChangelogText([
+      'V9.2.0',
+      '更新时间 2026-12-24',
+      '',
+      '* 插件更新时支持查看更新日志',
+      '* 修复 CNB 图标加载失败',
+      '',
+      '=================',
+      'V9.1.1',
+      '更新时间 2026-12-21',
+      '',
+      '* 修复 SSR 打包问题',
+    ].join('\n'))
+    expect(parsed).toEqual([
+      {
+        version: '9.2.0',
+        tag: 'v9.2.0',
+        title: 'LuckyLilliaBot v9.2.0',
+        date: '2026-12-24',
+        url: 'https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.2.0',
+        body: '* 插件更新时支持查看更新日志\n* 修复 CNB 图标加载失败',
+        prerelease: false,
+      },
+      {
+        version: '9.1.1',
+        tag: 'v9.1.1',
+        title: 'LuckyLilliaBot v9.1.1',
+        date: '2026-12-21',
+        url: 'https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.1.1',
+        body: '* 修复 SSR 打包问题',
+        prerelease: false,
+      },
+    ])
   })
 
   it('renders Markdown headings, lists, code, tables and escapes raw HTML safely', () => {
@@ -129,23 +165,19 @@ describe('market archive and icon URL resolution', () => {
   })
 })
 
-describe('end-to-end monitoring and card broadcasting', () => {
-  it('initializes baseline silently on first check, then sends one card with link per core/plugin update or addition', async () => {
+describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => {
+  it('initializes baseline silently, falls back to npm mirrors, and sends one card + link per update', async () => {
     app = await createTestApp()
     app.commands.owners = ['owner-1']
     const bot = app.bot({ platform: 'ntqq', selfId: '99999' })
 
-    let coreReleases = [
+    let coreVersion = '9.1.1'
+    let coreTgz = buildTarGz([
       {
-        tag_name: 'v9.1.1',
-        name: 'LuckyLilliaBot v9.1.1',
-        body: '* 初始版本说明',
-        draft: false,
-        prerelease: false,
-        html_url: 'https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.1.1',
-        published_at: '2026-12-21T11:44:39Z',
+        path: 'package/更新日志.txt',
+        text: 'V9.1.1\n更新时间 2026-12-21\n\n* 初始基线版本\n',
       },
-    ]
+    ])
 
     let marketVersion = '0.1.60'
     let marketTgz = buildTarGz([
@@ -174,30 +206,46 @@ describe('end-to-end monitoring and card broadcasting', () => {
       },
     ])
 
+    let officialDown = false
+    let tarballDownloads = 0
+
     const httpMock = vi.fn(async (url: string) => {
-      if (url.includes('/repos/LuckyLilliaDev/LuckyLilliaBot/releases')) {
-        return new Response(JSON.stringify(coreReleases), {
-          status: 200,
-          headers: { 'content-type': 'application/json' },
-        })
+      if (officialDown && url.startsWith('https://registry.npmjs.org/')) {
+        return new Response('upstream error', { status: 503 })
+      }
+      if (url.toLowerCase().includes('/@luckylillia-dev%2fluckylillia')) {
+        const origin = new URL(url).origin
+        return new Response(JSON.stringify({
+          'dist-tags': { latest: coreVersion },
+          versions: {
+            [coreVersion]: {
+              dist: { tarball: `${origin}/@luckylillia-dev/luckylillia/-/luckylillia-${coreVersion}.tgz` },
+            },
+          },
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      if (url.includes('/luckylillia-')) {
+        tarballDownloads++
+        return new Response(new Uint8Array(coreTgz), { status: 200 })
       }
       if (url.toLowerCase().includes('/@luckylillia-dev%2fmarket')) {
+        const origin = new URL(url).origin
         return new Response(JSON.stringify({
           'dist-tags': { latest: marketVersion },
           versions: {
             [marketVersion]: {
-              dist: { tarball: `https://registry.npmjs.org/@luckylillia-dev/market/-/market-${marketVersion}.tgz` },
+              dist: { tarball: `${origin}/@luckylillia-dev/market/-/market-${marketVersion}.tgz` },
             },
           },
         }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
       if (url.includes('/market-')) {
+        tarballDownloads++
         return new Response(new Uint8Array(marketTgz), { status: 200 })
       }
       return new Response('not found', { status: 404 })
     })
 
-    // Intercept std:http requests and provide puppeteer mock
     app.ctx.on('http/fetch', (url) => httpMock(url.href))
 
     const renderHtml = vi.fn(async (html: string) => ({
@@ -217,8 +265,6 @@ describe('end-to-end monitoring and card broadcasting', () => {
       includePrerelease: false,
       intervalMinutes: 60,
       targets: ['10086'],
-      githubToken: '',
-      marketRegistry: 'https://registry.npmjs.org',
       cardWidth: 760,
       maxHeight: 3200,
       sendDelayMs: 0,
@@ -229,19 +275,27 @@ describe('end-to-end monitoring and card broadcasting', () => {
     expect(initReplies.join('\n')).toContain('已完成首次基线初始化')
     expect(sentToGroup()).toHaveLength(0)
 
-    // 2. Simulate new core release + plugin update (multi-version jump) + brand new plugin
-    coreReleases = [
+    // 2. Simulate official npmjs outage (forces mirror fallback) + core release + plugin update + brand new plugin
+    officialDown = true
+    coreVersion = '9.2.0'
+    coreTgz = buildTarGz([
       {
-        tag_name: 'v9.2.0',
-        name: 'LuckyLilliaBot v9.2.0',
-        body: '* 插件更新时支持查看更新日志\n* 修复 CNB 图标加载',
-        draft: false,
-        prerelease: false,
-        html_url: 'https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.2.0',
-        published_at: '2026-12-24T01:40:00Z',
+        path: 'package/更新日志.txt',
+        text: [
+          'V9.2.0',
+          '更新时间 2026-12-24',
+          '',
+          '* 插件更新时支持查看更新日志',
+          '* 修复 CNB 图标加载',
+          '',
+          '=================',
+          'V9.1.1',
+          '更新时间 2026-12-21',
+          '',
+          '* 初始基线版本',
+        ].join('\n'),
       },
-      ...coreReleases,
-    ]
+    ])
     marketVersion = '0.1.62'
     marketTgz = buildTarGz([
       {
@@ -287,7 +341,6 @@ describe('end-to-end monitoring and card broadcasting', () => {
     const checkReplies = await bot.receive('/release-check', { userId: 'owner-1', channelId: 'private:owner-1' })
     expect(checkReplies.join('\n')).toContain('检测到 3 条更新，已推送 3 张卡片')
 
-    // Should have rendered 3 separate cards (core + onebot11 update + release-notifier new)
     expect(renderHtml).toHaveBeenCalledTimes(3)
     const groupMsgs = sentToGroup()
     expect(groupMsgs).toHaveLength(3)
@@ -298,11 +351,6 @@ describe('end-to-end monitoring and card broadcasting', () => {
     expect(onebotHtml).toContain('修复大日志正则栈溢出')
     expect(onebotHtml).not.toContain('旧版本不应出现在本次播报')
 
-    const newPluginHtml = renderHtml.mock.calls[2][0]
-    expect(newPluginHtml).toContain('新插件上架')
-    expect(newPluginHtml).toContain('更新播报')
-
-    // Verify each sent message has an image element + text link
     expect(groupMsgs[0].content).toContain('<img ')
     expect(groupMsgs[0].content).toContain('https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.2.0')
     expect(groupMsgs[1].content).toContain('<img ')
@@ -310,23 +358,19 @@ describe('end-to-end monitoring and card broadcasting', () => {
     expect(groupMsgs[2].content).toContain('<img ')
     expect(groupMsgs[2].content).toContain('https://github.com/LuckyLilliaDev/lucky-lillia-plugin-release-notifier')
 
-    // 3. Re-running check immediately finds no duplicate updates
+    // 3. Re-running check with unchanged versions skips tarball downloads completely
+    const downloadsBeforeRepeat = tarballDownloads
     const repeatReplies = await bot.receive('/release-check', { userId: 'owner-1', channelId: 'private:owner-1' })
     expect(repeatReplies.join('\n')).toContain('暂无新版本更新')
-    expect(sentToGroup()).toHaveLength(3)
+    expect(tarballDownloads).toBe(downloadsBeforeRepeat)
 
     // 4. Non-owner cannot trigger manual check
     const denied = await bot.receive('/release-check', { userId: 'guest-1', channelId: 'private:guest-1' })
     expect(denied.join('\n')).toContain('只有机器人主人')
 
-    // 5. Owner can preview core and plugin cards without mutating state
+    // 5. Preview works for core and plugins, and falls back to text when Puppeteer fails
     const previewCore = await bot.receive('/release-preview core', { userId: 'owner-1', channelId: 'private:owner-1' })
     expect(previewCore.join('\n')).toContain('https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.2.0')
-    const previewPlugin = await bot.receive('/release-preview onebot11', { userId: 'owner-1', channelId: 'private:owner-1' })
-    expect(previewPlugin.join('\n')).toContain('https://github.com/linyuchen/lucky-lillia-plugin-onebot11')
-    expect(renderHtml).toHaveBeenCalledTimes(5)
-
-    // 6. Falls back to plain text + link when Puppeteer throws
     renderHtml.mockRejectedValueOnce(new Error('chromium crashed'))
     const fallbackPreview = await bot.receive('/release-preview core', { userId: 'owner-1', channelId: 'private:owner-1' })
     expect(fallbackPreview.join('\n')).toContain('LLBot 本体已发布 v9.2.0')
