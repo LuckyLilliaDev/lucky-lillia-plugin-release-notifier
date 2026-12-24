@@ -162,7 +162,7 @@ export function apply(ctx: Context, config: Config): void {
           }
         } catch (error) {
           if (!signal.aborted) {
-            const msg = `检查 LLBot 本体更新失败：${error instanceof Error ? error.message : String(error)}`
+            const msg = `检查 LLBot 更新失败：${error instanceof Error ? error.message : String(error)}`
             summary.errors.push(msg)
             logger.warn(msg)
           }
@@ -275,7 +275,7 @@ export function apply(ctx: Context, config: Config): void {
     return false
   }
 
-  ctx.command('release-check', '立即检查 LLBot 本体与插件市场更新')
+  ctx.command('release-check', '立即检查 LLBot 与插件市场更新')
     .alias('检查更新播报')
     .action(async ({ session }) => {
       if (!session || !(await ensureOwner(session))) return
@@ -292,18 +292,18 @@ export function apply(ctx: Context, config: Config): void {
       await session.send(parts.join('，'))
     })
 
-  ctx.command('release-preview [target:text]', '预览 LLBot 本体或指定市场插件的更新通知卡片')
+  ctx.command('release-preview [target:text]', '预览 LLBot 或指定市场插件的更新通知卡片')
     .alias('预览更新卡片')
     .action(async ({ session }, rawTarget) => {
       if (!session || !(await ensureOwner(session))) return
       const query = (rawTarget ?? '').trim()
       try {
         let notification: ReleaseNotification | undefined
-        if (!query || /^(?:core|bot|llbot|本体)$/i.test(query)) {
+        if (!query || /^(?:core|bot|llbot)$/i.test(query)) {
           const releases: CoreRelease[] = (await fetchCoreReleases(ctx, config, { signal })) ?? []
           notification = buildCorePreview(releases)
           if (!notification) {
-            await session.send('未找到可用的 LLBot 本体发布记录。')
+            await session.send('未找到可用的 LLBot 发布记录。')
             return
           }
         } else {

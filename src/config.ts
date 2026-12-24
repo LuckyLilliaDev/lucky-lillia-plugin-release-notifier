@@ -18,7 +18,7 @@ export const Config: Schema<Config> = Schema.object({
     .description('推送目标群/频道白名单，支持纯群号（如 123456789）或 platform:channelId / platform:selfId:channelId'),
   watchCore: Schema.boolean()
     .default(true)
-    .description('监控 LLBot 本体新版本发布'),
+    .description('监控 LLBot 新版本发布'),
   watchMarketUpdates: Schema.boolean()
     .default(true)
     .description('监控插件市场已有插件的新版本更新'),
@@ -27,7 +27,7 @@ export const Config: Schema<Config> = Schema.object({
     .description('监控插件市场新上架的插件'),
   includePrerelease: Schema.boolean()
     .default(false)
-    .description('监控 LLBot 本体时是否包含预发布（next）版本'),
+    .description('监控 LLBot 时是否包含预发布（next）版本'),
   intervalMinutes: Schema.number()
     .min(1)
     .max(1440)

@@ -354,6 +354,10 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
     const groupMsgs = sentToGroup()
     expect(groupMsgs).toHaveLength(3)
 
+    const coreHtml = renderHtml.mock.calls[0][0]
+    expect(coreHtml).toContain('LLBot 更新')
+    expect(coreHtml).toContain('data:image/webp;base64,')
+
     const onebotHtml = renderHtml.mock.calls[1][0]
     expect(onebotHtml).toContain('v1.3.0 → v1.3.2')
     expect(onebotHtml).toContain('共包含 2 个新版本')
@@ -382,7 +386,7 @@ describe('end-to-end monitoring, mirror fallback, and card broadcasting', () => 
     expect(previewCore.join('\n')).toContain('https://github.com/LuckyLilliaDev/LuckyLilliaBot/releases/tag/v9.2.0')
     renderHtml.mockRejectedValueOnce(new Error('chromium crashed'))
     const fallbackPreview = await bot.receive('/release-preview core', { userId: 'owner-1', channelId: 'private:owner-1' })
-    expect(fallbackPreview.join('\n')).toContain('LLBot 本体已发布 v9.2.0')
+    expect(fallbackPreview.join('\n')).toContain('LLBot 已发布 v9.2.0')
     expect(fallbackPreview.join('\n')).toContain('插件更新时支持查看更新日志')
 
     // 6. WebUI test button runs full fetch -> diff -> render -> send flow based on enabled watch toggles

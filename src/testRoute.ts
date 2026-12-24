@@ -71,14 +71,14 @@ export async function runMockedPushTest(
     throw new Error('请先在上方填写至少一个推送目标群号')
   }
   if (!config.watchCore && !config.watchMarketUpdates && !config.watchMarketNew) {
-    throw new Error('请至少开启一项监控内容（本体发布、插件更新或新插件上架）')
+    throw new Error('请至少开启一项监控内容（LLBot 发布、插件更新或新插件上架）')
   }
 
   const notifications: ReleaseNotification[] = []
 
   if (config.watchCore) {
     const releases = await fetchCoreReleases(ctx, config, { signal })
-    if (!releases?.length) throw new Error('未能获取到 LLBot 本体发布信息')
+    if (!releases?.length) throw new Error('未能获取到 LLBot 发布信息')
     const mockedPrev = releases[1]?.version ?? '0.0.0'
     const mockedState: NotifierState = {
       coreInitialized: true,

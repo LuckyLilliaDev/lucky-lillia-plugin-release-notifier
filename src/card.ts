@@ -1,9 +1,22 @@
+import { readFileSync } from 'node:fs'
 import type { Context } from '@luckylillia-dev/plugin-sdk'
 import type { Shot } from '@luckylillia-dev/plugin-puppeteer'
 import type { Config } from './config.js'
 import type { ReleaseNotification } from './diff.js'
 import { escapeHtml, renderMarkdown } from './markdown.js'
 import type { ChangelogEntry } from './semver.js'
+
+let cachedCoreLogoDataUri: string | undefined
+function coreLogoDataUri(): string | undefined {
+  if (cachedCoreLogoDataUri !== undefined) return cachedCoreLogoDataUri || undefined
+  try {
+    const bytes = readFileSync(new URL('../assets/llbot-logo.webp', import.meta.url))
+    cachedCoreLogoDataUri = `data:image/webp;base64,${bytes.toString('base64')}`
+  } catch {
+    cachedCoreLogoDataUri = ''
+  }
+  return cachedCoreLogoDataUri || undefined
+}
 
 const CATEGORY_LABELS: Record<string, string> = {
   protocol: '协议端',
@@ -319,6 +332,8 @@ body {
 
 function renderIconBox(notification: ReleaseNotification): string {
   if (notification.kind === 'core-update') {
+    const logo = coreLogoDataUri()
+    if (logo) return `<div class="icon-box"><img src="${logo}" alt="LLBot"/></div>`
     return `<div class="icon-box core">LL</div>`
   }
   const initial = escapeHtml((notification.title || notification.name).slice(0, 1).toUpperCase())
@@ -367,7 +382,7 @@ export function buildCardHtml(notification: ReleaseNotification, width: number):
 
   if (notification.kind === 'core-update') {
     bannerClass = 'core'
-    badges = ['<span class="badge core">LLBot 本体更新</span>']
+    badges = ['<span class="badge core">LLBot 更新</span>']
     if (notification.prerelease) badges.push('<span class="badge pre">Pre-release</span>')
     title = `Lucky Lillia Bot v${notification.version}`
     const verText = notification.previousVersion && notification.previousVersion !== notification.version

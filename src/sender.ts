@@ -42,7 +42,7 @@ export function notificationUrl(notification: ReleaseNotification): string {
 export function formatLinkCaption(notification: ReleaseNotification): string {
   const url = notificationUrl(notification)
   if (notification.kind === 'core-update') {
-    return `LLBot 本体已发布 v${notification.version}\n${url}`
+    return `LLBot 已发布 v${notification.version}\n${url}`
   }
   if (notification.kind === 'plugin-new') {
     return `新插件上架：${notification.title}（${notification.name} v${notification.version}）\n${url}`
