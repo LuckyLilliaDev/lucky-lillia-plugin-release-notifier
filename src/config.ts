@@ -1,18 +1,21 @@
 import { Schema } from '@luckylillia-dev/plugin-sdk'
 
 export interface Config {
+  targets: string[]
   watchCore: boolean
   watchMarketUpdates: boolean
   watchMarketNew: boolean
   includePrerelease: boolean
   intervalMinutes: number
-  targets: string[]
   cardWidth: number
   maxHeight: number
   sendDelayMs: number
 }
 
 export const Config: Schema<Config> = Schema.object({
+  targets: Schema.array(Schema.string())
+    .default([])
+    .description('推送目标群/频道白名单，支持纯群号（如 123456789）或 platform:channelId / platform:selfId:channelId'),
   watchCore: Schema.boolean()
     .default(true)
     .description('监控 LLBot 本体新版本发布'),
@@ -31,9 +34,6 @@ export const Config: Schema<Config> = Schema.object({
     .step(1)
     .default(10)
     .description('定时检查间隔（分钟）'),
-  targets: Schema.array(Schema.string())
-    .default([])
-    .description('推送目标群/频道白名单，支持纯群号（如 123456789）或 platform:channelId / platform:selfId:channelId'),
   cardWidth: Schema.number()
     .min(480)
     .max(1200)
